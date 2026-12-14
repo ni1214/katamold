@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#161616">
+<title>名刺を撮影 | アドレス帳</title>
+<style>
+  :root{ --steel1:#40719F; --steel2:#2E567E; --bg:#161616; --surface:#232323; --text:#ececec; --sub:#a8a8a8; --line:rgba(255,255,255,.16); --danger:#ffaba3; --danger-bg:#4a2220; --ok:#90ca90; }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
+  .wrap{max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top,0px)) 16px calc(20px + env(safe-area-inset-bottom,0px))}
+  header{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  header h1{font-size:19px;margin:0}
+  header .dot{width:10px;height:10px;border-radius:50%;background:linear-gradient(180deg,var(--steel1),var(--steel2));flex:none}
+  .note{font-size:13px;color:var(--sub);margin:0 0 12px;line-height:1.6}
+  .stage{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/4.6;max-height:62vh;margin:0 auto}
+  @media(min-width:520px){ .stage{aspect-ratio:4/3.4} }
+  video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+  .shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+  .guide{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:88%;aspect-ratio:1.63/1;pointer-events:none}
+  .guide i{position:absolute;width:26px;height:26px;border:3px solid #fff;border-radius:4px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.7))}
+  .guide i.tl{left:0;top:0;border-right:none;border-bottom:none}
+  .guide i.tr{right:0;top:0;border-left:none;border-bottom:none}
+  .guide i.bl{left:0;bottom:0;border-right:none;border-top:none}
+  .guide i.br{right:0;bottom:0;border-left:none;border-top:none}
+  .guide.stable i{border-color:var(--ok)}
+  .status{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13.5px;padding:7px 14px;border-radius:9999px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+  .status b{color:var(--ok)}
+  .bar{height:4px;background:rgba(255,255,255,.18);border-radius:2px;margin-top:10px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--steel1),var(--steel2));transition:width .18s}
+  .actions{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:#2a2a2a;color:var(--text);border-radius:12px;padding:14px 16px;font-size:16px;font-family:inherit;cursor:pointer;min-height:52px}
+  .btn.primary{background:linear-gradient(180deg,var(--steel1),var(--steel2));border-color:rgba(20,45,70,.5);color:#fff;font-weight:700}
+  .btn:disabled{opacity:.55}
+  .shutter{width:76px;height:76px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.15);margin:4px auto 0;display:block;cursor:pointer;position:relative}
+  .shutter::after{content:'';position:absolute;inset:7px;border-radius:50%;background:#fff}
+  .shutter:active{transform:scale(.96)}
+  .row{display:flex;gap:10px}.row .btn{flex:1}
+  .banner{background:var(--danger-bg);color:var(--danger);border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6;margin:0 0 12px;display:none}
+  .banner.show{display:block}
+  .okbox{background:#1d3320;border:1px solid #2f5d33;color:#cdeccd;border-radius:12px;padding:14px;font-size:14.5px;line-height:1.7;display:none}
+  .okbox.show{display:block}
+  .hidden{display:none !important}
+  .spin{width:18px;height:18px;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;display:inline-block;animation:sp 1s linear infinite;vertical-align:-4px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="dot"></span><h1>名刺を撮影</h1></header>
+  <p class="note">名刺を枠に合わせると、自動で撮影します。開いてから10分以内に撮影してください。撮った写真は読み取りのためだけに送られ、このページには保存されません。</p>
+  <div class="banner" id="banner" role="alert"></div>
+
+  <!-- 起動前 -->
+  <div id="view-start" class="actions">
+    <button class="btn primary" id="btn-start" type="button">カメラを起動する</button>
+    <button class="btn" id="btn-file1" type="button">写真ファイルから選ぶ</button>
+  </div>
+
+  <!-- カメラ -->
+  <div id="view-cam" class="hidden">
+    <div class="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <img class="shot hidden" id="shotimg" alt="撮影した名刺">
+      <div class="guide" id="guide"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+      <div class="status" id="status">カメラを起動しています…</div>
+    </div>
+    <div class="bar"><i id="stabbar"></i></div>
+    <div id="cam-actions">
+      <button class="shutter" id="btn-shutter" type="button" aria-label="今すぐ撮影"></button>
+      <div class="actions">
+        <button class="btn" id="btn-file2" type="button">写真ファイルから選ぶ</button>
+      </div>
+    </div>
+    <div id="confirm-actions" class="actions hidden">
+      <button class="btn primary" id="btn-send" type="button">この写真で読み取る</button>
+      <button class="btn" id="btn-retake" type="button">撮り直す</button>
+    </div>
+  </div>
+
+  <!-- 送信後 -->
+  <div class="okbox" id="view-done">
+    <b>送信しました。</b><br>
+    アドレス帳の画面に戻ると、読み取り結果がフォームに入ります（数秒かかります）。このタブは閉じて大丈夫です。
+    <div class="actions" style="margin-top:12px">
+      <button class="btn" id="btn-close" type="button">このタブを閉じる</button>
+    </div>
+  </div>
+
+  <input type="file" id="file" accept="image/*" class="hidden">
+  <iframe name="ab_post_frame" class="hidden" title="送信先"></iframe>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var qs = new URLSearchParams(location.search);
+  var token = qs.get('t') || '';
+  var ep = qs.get('ep') || '';
+  var $ = function (id) { return document.getElementById(id); };
+  var banner = $('banner'), video = $('video'), shotImg = $('shotimg'), guide = $('guide'),
+      statusEl = $('status'), stabBar = $('stabbar'), fileInput = $('file');
+  var stream = null, shotData = null, rafId = null, sending = false;
+
+  function showBanner(msg) { banner.textContent = msg; banner.classList.add('show'); }
+  function hideBanner() { banner.classList.remove('show'); }
+  if (!token || !ep) {
+    showBanner('リンクが正しくありません。アドレス帳の画面から「カメラで読み取る」を押し直してください。');
+    $('btn-start').disabled = true;
+  }
+
+  /* ---------- カメラ ---------- */
+  function startCamera() {
+    hideBanner();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showBanner('このブラウザではカメラを使えませんでした。下の「写真ファイルから選ぶ」をお試しください。');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      .then(function (s) {
+        stream = s;
+        video.srcObject = s;
+        return video.play();
+      })
+      .then(function () {
+        $('view-start').classList.add('hidden');
+        $('view-cam').classList.remove('hidden');
+        statusEl.textContent = '名刺を枠に合わせてください';
+        startWatch();
+      })
+      .catch(function (e) {
+        var msg = 'カメラを起動できませんでした。';
+        if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) msg = 'カメラの使用が許可されませんでした。ブラウザの設定でカメラを許可するか、下の「写真ファイルから選ぶ」をお試しください。';
+        else if (e && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')) msg = '使えるカメラが見つかりませんでした。下の「写真ファイルから選ぶ」をお試しください。';
+        showBanner(msg);
+      });
+  }
+  function stopCamera() {
+    if (rafId) cancelAnimationFrame(rafId); rafId = null;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+  }
+
+  /* ---------- 安定検出＋鮮明さ判定 ---------- */
+  var sampleCv = document.createElement('canvas'); sampleCv.width = 96; sampleCv.height = 59;
+  var sctx = sampleCv.getContext('2d', { willReadFrequently: true });
+  var prev = null, stableCount = 0, watchStart = 0, hintShown = false;
+  var NEED_STABLE = 4;        // 約0.8秒 (200ms間隔×4)
+  var DIFF_OK = 3.2;          // フレーム間差分 (これ以下で「止まっている」)
+  var SHARP_OK = 4.0;         // 鮮明さ (ガイド枠内の勾配の平均)
+  function sample() {
+    if (!video.videoWidth) return null;
+    sctx.drawImage(video, 0, 0, 96, 59);
+    var d = sctx.getImageData(0, 0, 96, 59).data;
+    var g = new Float32Array(96 * 59);
+    for (var i = 0, j = 0; i < d.length; i += 4, j++) g[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+    return g;
+  }
+  function analyze(g) {
+    var diff = 0;
+    if (prev) { var s = 0; for (var i = 0; i < g.length; i++) s += Math.abs(g[i] - prev[i]); diff = s / g.length; }
+    // 鮮明さはガイド枠の内側だけを測る (枠外の背景で薄まらないように)
+    var grad = 0, n = 0;
+    for (var y = 12; y < 47; y++) for (var x = 8; x < 87; x++) { grad += Math.abs(g[y * 96 + x + 1] - g[y * 96 + x]); n++; }
+    var lum = 0; for (var k = 0; k < g.length; k++) lum += g[k]; lum /= g.length;
+    return { diff: diff, sharp: grad / n, lum: lum };
+  }
+  function startWatch() {
+    prev = null; stableCount = 0; watchStart = Date.now(); hintShown = false;
+    var last = 0;
+    var loop = function (ts) {
+      if (!stream) return;
+      rafId = requestAnimationFrame(loop);
+      if (ts - last < 200) return;
+      last = ts;
+      var g = sample(); if (!g) return;
+      var a = analyze(g); prev = g;
+      var still = a.diff <= DIFF_OK;
+      var clear = a.sharp >= SHARP_OK && a.lum > 25 && a.lum < 240;
+      if (still && clear) stableCount++; else stableCount = 0;
+      stabBar.style.width = Math.min(100, stableCount / NEED_STABLE * 100) + '%';
+      guide.classList.toggle('stable', stableCount > 0);
+      if (stableCount >= NEED_STABLE) { capture(); return; }
+      if (stableCount > 0) statusEl.innerHTML = '<b>そのまま止めてください…</b>';
+      else if (!still) statusEl.textContent = '名刺を枠に合わせてください';
+      else statusEl.textContent = 'ピントを待っています…';
+      if (!hintShown && Date.now() - watchStart > 15000) {
+        hintShown = true;
+        showBanner('うまく撮れないときは、明るい場所で名刺が枠いっぱいに入るようにするか、下の丸いボタンで撮影してください。');
+      }
+    };
+    rafId = requestAnimationFrame(loop);
+  }
+
+  /* ---------- 撮影 (プレビューで見えている範囲=cover 切り出しをそのまま送る) ---------- */
+  function capture() {
+    if (!stream || shotData) return;
+    stopCamera();
+    var vw = video.videoWidth, vh = video.videoHeight;
+    var box = video.getBoundingClientRect();
+    var scaleCover = Math.max(box.width / vw, box.height / vh);
+    var srcW = box.width / scaleCover, srcH = box.height / scaleCover;
+    var srcX = (vw - srcW) / 2, srcY = (vh - srcH) / 2;
+    var outScale = Math.min(1, 1600 / Math.max(srcW, srcH));
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(srcW * outScale); cv.height = Math.round(srcH * outScale);
+    cv.getContext('2d').drawImage(video, srcX, srcY, srcW, srcH, 0, 0, cv.width, cv.height);
+    shotData = cv.toDataURL('image/jpeg', 0.85);
+    shotImg.src = shotData;
+    shotImg.classList.remove('hidden');
+    video.classList.add('hidden');
+    guide.classList.add('hidden');
+    statusEl.textContent = 'この写真でよければ「この写真で読み取る」を押してください';
+    stabBar.style.width = '0';
+    $('cam-actions').classList.add('hidden');
+    $('confirm-actions').classList.remove('hidden');
+  }
+  function retake() {
+    shotData = null;
+    shotImg.classList.add('hidden');
+    video.classList.remove('hidden');
+    guide.classList.remove('hidden');
+    $('confirm-actions').classList.add('hidden');
+    $('cam-actions').classList.remove('hidden');
+    hideBanner();
+    startCamera();
+  }
+
+  /* ---------- ファイル選択 (フォールバック) ---------- */
+  function onFile(file) {
+    if (!file) return;
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(img.naturalWidth * scale); cv.height = Math.round(img.naturalHeight * scale);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      shotData = cv.toDataURL('image/jpeg', 0.85);
+      stopCamera();
+      $('view-start').classList.add('hidden');
+      $('view-cam').classList.remove('hidden');
+      shotImg.src = shotData;
+      shotImg.classList.remove('hidden');
+      video.classList.add('hidden');
+      guide.classList.add('hidden');
+      statusEl.textContent = 'この写真でよければ「この写真で読み取る」を押してください';
+      $('cam-actions').classList.add('hidden');
+      $('confirm-actions').classList.remove('hidden');
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); showBanner('画像を読み込めませんでした。別の写真をお試しください。'); };
+    img.src = url;
+  }
+
+  /* ---------- 送信 (フォームPOST→隠しiframe。応答は読まない: 結果はアドレス帳側がポーリングで受け取る) ---------- */
+  function send() {
+    if (sending || !shotData) return;
+    if (!token || !ep) { showBanner('リンクが正しくありません。アドレス帳の画面から開き直してください。'); return; }
+    sending = true;
+    var btn = $('btn-send');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span> 送信しています…';
+    var form = document.createElement('form');
+    form.method = 'POST'; form.action = ep; form.target = 'ab_post_frame'; form.style.display = 'none';
+    var mk = function (name, value) {
+      var i = document.createElement('input'); i.type = 'hidden'; i.name = name; i.value = value; form.appendChild(i);
+    };
+    mk('token', token);
+    mk('mime', 'image/jpeg');
+    mk('image', shotData.split(',')[1]);
+    document.body.appendChild(form);
+    form.submit();
+    setTimeout(function () {
+      $('view-cam').classList.add('hidden');
+      $('view-done').classList.add('show');
+      form.remove();
+    }, 1200);
+  }
+
+  $('btn-start').addEventListener('click', startCamera);
+  $('btn-shutter').addEventListener('click', capture);
+  $('btn-retake').addEventListener('click', retake);
+  $('btn-send').addEventListener('click', send);
+  $('btn-close').addEventListener('click', function () { window.close(); });
+  var pickFile = function () { fileInput.click(); };
+  $('btn-file1').addEventListener('click', pickFile);
+  $('btn-file2').addEventListener('click', pickFile);
+  fileInput.addEventListener('change', function () { onFile(fileInput.files && fileInput.files[0]); fileInput.value = ''; });
+  window.addEventListener('pagehide', stopCamera);
+})();
+</script>
+</body>
+</html>
