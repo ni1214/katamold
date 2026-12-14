@@ -82,8 +82,8 @@
 
   <!-- 送信後 -->
   <div class="okbox" id="view-done">
-    <b>送信しました。</b><br>
-    アドレス帳の画面に戻ると、読み取り結果がフォームに入ります（数秒かかります）。このタブは閉じて大丈夫です。
+    <b>アドレス帳へ送りました。</b><br>
+    アドレス帳の画面に戻ってください。うまくいけば読み取り結果がフォームに入ります（数秒かかります）。うまくいかなかったときは、アドレス帳の画面に理由が表示されます。このタブは閉じて大丈夫です。
     <div class="actions" style="margin-top:12px">
       <button class="btn" id="btn-close" type="button">このタブを閉じる</button>
     </div>
@@ -106,9 +106,13 @@
 
   function showBanner(msg) { banner.textContent = msg; banner.classList.add('show'); }
   function hideBanner() { banner.classList.remove('show'); }
-  if (!token || !ep) {
+  // 送信先とトークンの検証: このページは公開URLなので、細工したリンクで写真が
+  // 第三者へ送られることがないよう、送信先は Google のアドレス帳だけに固定する。
+  var linkOk = /^[0-9a-f]{64}$/.test(token) && /^https:\/\/script\.google\.com\//.test(ep);
+  if (!linkOk) {
     showBanner('リンクが正しくありません。アドレス帳の画面から「カメラで読み取る」を押し直してください。');
     $('btn-start').disabled = true;
+    $('btn-file1').disabled = true;
   }
 
   /* ---------- カメラ ---------- */
@@ -257,7 +261,7 @@
   /* ---------- 送信 (フォームPOST→隠しiframe。応答は読まない: 結果はアドレス帳側がポーリングで受け取る) ---------- */
   function send() {
     if (sending || !shotData) return;
-    if (!token || !ep) { showBanner('リンクが正しくありません。アドレス帳の画面から開き直してください。'); return; }
+    if (!linkOk) { showBanner('リンクが正しくありません。アドレス帳の画面から開き直してください。'); return; }
     sending = true;
     var btn = $('btn-send');
     btn.disabled = true;
