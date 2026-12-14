@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<!-- 表紙ページ側のテーマ色: アドレス帳本体の色に合わせる (ライト #f1f1f1 / ダーク #161616)。
+     段階0では端末のライト/ダーク設定に連動させる。本実施では本体の設定と連動させる想定。 -->
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f1f1">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161616">
+<title>アドレス帳（段階0 試作）</title>
+<style>
+  :root{ --bg:#f1f1f1; --panel:#ffffff; --text:#222; --sub:#666; --line:rgba(0,0,0,.15); }
+  @media (prefers-color-scheme: dark){ :root{ --bg:#161616; --panel:#232323; --text:#ececec; --sub:#a8a8a8; --line:rgba(255,255,255,.16); } }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%;background:var(--bg)}
+  body{font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
+  iframe#app{position:fixed;inset:0;width:100%;height:100%;height:100dvh;border:0;display:block;background:var(--bg)}
+  .badge{position:fixed;left:10px;bottom:10px;z-index:10;display:flex;align-items:center;gap:8px;
+    background:rgba(20,45,70,.88);color:#fff;font-size:12.5px;padding:7px 10px;border-radius:10px}
+  .badge button{background:none;border:none;color:#fff;font-size:14px;cursor:pointer;padding:0 2px;line-height:1}
+  .diagbtn{position:fixed;right:10px;bottom:10px;z-index:10;background:rgba(20,45,70,.88);color:#fff;
+    border:none;font-size:12.5px;padding:8px 12px;border-radius:10px;cursor:pointer;font-family:inherit}
+  .diag{position:fixed;right:10px;bottom:52px;z-index:11;width:min(430px,calc(100vw - 20px));max-height:52vh;overflow:auto;
+    background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:none;
+    box-shadow:0 8px 28px rgba(0,0,0,.35);font-size:12.5px;line-height:1.55}
+  .diag.show{display:block}
+  .diag h2{font-size:13.5px;margin:0 0 6px}
+  .diag p{margin:0 0 8px;color:var(--sub)}
+  .diag ol{margin:0;padding-left:18px}
+  .diag li{margin:2px 0;word-break:break-all}
+  .diag .row{display:flex;gap:8px;margin:10px 0 4px;flex-wrap:wrap}
+  .diag .row button,.diag .row a{flex:1;text-align:center;background:none;border:1px solid var(--line);color:var(--text);
+    border-radius:9px;padding:8px 6px;font-size:12.5px;cursor:pointer;text-decoration:none;font-family:inherit}
+</style>
+</head>
+<body>
+<iframe id="app" title="アドレス帳"
+  src="https://script.google.com/macros/s/AKfycbwn3TaELPadmMjBTlDhgFo8G9XeBzs1KnoF1yLuEB6QCkjRK0LYZp1D4P2xDVTprKcF/exec"></iframe>
+
+<div class="badge" id="badge"><span>段階0 試作（アドレス帳の埋め込み確認用）</span><button id="badgeClose" aria-label="閉じる">×</button></div>
+<button class="diagbtn" id="diagToggle">診断ログ</button>
+
+<section class="diag" id="diag" aria-label="診断ログ">
+  <h2>診断ログ（段階0）</h2>
+  <p>このページは「外側の表紙ページ＋中に今のアドレス帳」という方式①の最小試作です。下のログは、埋め込んだアドレス帳が読み込まれたか、表紙との通信（postMessage）が届いたかの記録です。</p>
+  <div class="row">
+    <button id="pingBtn" type="button">中継テスト（ping送信）</button>
+    <button id="reloadBtn" type="button">埋め込みを再読み込み</button>
+    <a href="https://script.google.com/macros/s/AKfycbwn3TaELPadmMjBTlDhgFo8G9XeBzs1KnoF1yLuEB6QCkjRK0LYZp1D4P2xDVTprKcF/exec" target="_blank" rel="noopener">アドレス帳を直接開く</a>
+  </div>
+  <ol id="log"></ol>
+</section>
+
+<script>
+(function(){
+  var APP_ORIGIN_HINT = 'script.google.com / *.googleusercontent.com';
+  var iframe = document.getElementById('app');
+  var logEl = document.getElementById('log');
+  var loadCount = 0;
+  var bridgeSource = null, bridgeOrigin = null;
+
+  function log(msg){
+    var li = document.createElement('li');
+    var t = new Date();
+    var hh = ('0'+t.getHours()).slice(-2), mm = ('0'+t.getMinutes()).slice(-2), ss = ('0'+t.getSeconds()).slice(-2);
+    li.textContent = hh+':'+mm+':'+ss+'  ' + msg;
+    logEl.appendChild(li);
+  }
+  function summarize(data){
+    try {
+      if (data && typeof data === 'object') return 'object type=' + (data.type || '(なし)');
+      return String(data).slice(0, 80);
+    } catch(e){ return '(読めないデータ)'; }
+  }
+
+  log('表紙ページを読み込みました。アドレス帳の埋め込みを開始します。');
+
+  iframe.addEventListener('load', function(){
+    loadCount++;
+    log('iframe の読み込みイベント #' + loadCount + '（ログイン画面への移動などでも発生します）');
+  });
+
+  window.addEventListener('message', function(ev){
+    log('postMessage を受信: origin=' + ev.origin + ' / ' + summarize(ev.data));
+    if (ev.data && ev.data.type === 'ab-ready') {
+      bridgeSource = ev.source; bridgeOrigin = ev.origin;
+      log('★ アドレス帳側の中継ブリッジとつながりました（origin=' + ev.origin + '）。ping が通るはずです。');
+    }
+    if (ev.data && ev.data.type === 'ab-pong') {
+      log('★ pong が返ってきました。中継（postMessage）の往復が成立しています。');
+    }
+    if (ev.data && ev.data.type === 'ab-result') {
+      log('★ 中継の処理結果が返ってきました: id=' + ev.data.id + ' ok=' + ev.data.ok);
+    }
+  });
+
+  document.getElementById('pingBtn').addEventListener('click', function(){
+    var msg = { type:'ab-ping', v:1, ts: Date.now() };
+    if (bridgeSource) {
+      bridgeSource.postMessage(msg, bridgeOrigin);
+      log('ping を中継ブリッジへ送信しました（宛先 origin=' + bridgeOrigin + '）。');
+    } else {
+      try { iframe.contentWindow.postMessage(msg, '*'); } catch(e){}
+      log('ping を iframe へ送信しました。※アドレス帳側のブリッジ未適用の間は、返事（pong）は返りません。それで正常です（ブリッジは v14 完了後に適用予定）。');
+    }
+  });
+
+  document.getElementById('reloadBtn').addEventListener('click', function(){
+    log('埋め込みを再読み込みします。');
+    iframe.src = iframe.src;
+  });
+
+  document.getElementById('diagToggle').addEventListener('click', function(){
+    document.getElementById('diag').classList.toggle('show');
+  });
+  document.getElementById('badgeClose').addEventListener('click', function(){
+    document.getElementById('badge').style.display = 'none';
+  });
+
+  setTimeout(function(){
+    log('参考: アドレス帳の相手先は ' + APP_ORIGIN_HINT + ' です。上の受信ログにこの相手からの ab-ready が出ていれば中継ブリッジ適用済みです。');
+  }, 4000);
+})();
+</script>
+</body>
+</html>
