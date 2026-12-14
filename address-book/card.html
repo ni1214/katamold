@@ -26,7 +26,7 @@
   .guide i.bl{left:0;bottom:0;border-right:none;border-top:none}
   .guide i.br{right:0;bottom:0;border-left:none;border-top:none}
   .guide.stable i{border-color:var(--ok)}
-  .status{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13.5px;padding:7px 14px;border-radius:9999px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+  .status{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13.5px;padding:7px 14px;border-radius:16px;white-space:normal;text-align:center;line-height:1.45;max-width:94%;min-width:60%}
   .status b{color:var(--ok)}
   .bar{height:4px;background:rgba(255,255,255,.18);border-radius:2px;margin-top:10px;overflow:hidden}
   .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--steel1),var(--steel2));transition:width .18s}
@@ -118,6 +118,8 @@
   /* ---------- カメラ ---------- */
   function startCamera() {
     hideBanner();
+    autoOff = false;
+    captureBusy = false;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showBanner('このブラウザではカメラを使えませんでした。下の「写真ファイルから選ぶ」をお試しください。');
       return;
@@ -168,11 +170,14 @@
     var grad = 0, n = 0;
     for (var y = 12; y < 47; y++) for (var x = 8; x < 87; x++) { grad += Math.abs(g[y * 96 + x + 1] - g[y * 96 + x]); n++; }
     var lum = 0; for (var k = 0; k < g.length; k++) lum += g[k]; lum /= g.length;
-    return { diff: diff, sharp: grad / n, lum: lum };
+    var sq = 0; for (var m = 0; m < g.length; m++) { var dv = g[m] - lum; sq += dv * dv; }
+    return { diff: diff, sharp: grad / n, lum: lum, std: Math.sqrt(sq / g.length) };
   }
+  var autoOff = false;      // 撮影取り込みが黒に終わったとき、自動シャッターを切って手動に寄せる
+  var captureBusy = false;  // 撮影リトライ中の二重発火防止
   function startWatch() {
     prev = null; stableCount = 0; watchStart = Date.now(); hintShown = false;
-    var last = 0;
+    var last = 0, liveHintShown = false;
     var loop = function (ts) {
       if (!stream) return;
       rafId = requestAnimationFrame(loop);
@@ -180,13 +185,30 @@
       last = ts;
       var g = sample(); if (!g) return;
       var a = analyze(g); prev = g;
+      // 実映像が流れていない (真っ黒・ほぼ均一) フレームは「映像待ち」として検出対象から外す。
+      // 均一な黒は「動きゼロ=安定」に見えるため、そのままでは誤発火する。
+      var live = a.std >= 3 && a.lum > 3;
+      if (!live || video.readyState < 2) {
+        stableCount = 0;
+        stabBar.style.width = '0';
+        guide.classList.remove('stable');
+        statusEl.textContent = autoOff ? '丸いボタンで撮影してください' : 'カメラを準備中…';
+        if (!liveHintShown && Date.now() - watchStart > 12000) {
+          liveHintShown = true;
+          showBanner('カメラの映像が届いていません。明るい場所で開き直すか、下の「写真ファイルから選ぶ」をお試しください。');
+        }
+        return;
+      }
       var still = a.diff <= DIFF_OK;
-      var clear = a.sharp >= SHARP_OK && a.lum > 25 && a.lum < 240;
-      if (still && clear) stableCount++; else stableCount = 0;
+      // 露出過多の排除は sharp と std で担保する (均一な真っ白は勾配もばらつきもほぼ0)。
+      // 平均輝度の上限で弾くと、枠いっぱいに収めた白い名刺 (平均245前後) を誤って弾いてしまう。
+      var clear = a.sharp >= SHARP_OK && a.std >= 3 && a.lum > 25;
+      if (still && clear && !autoOff && !captureBusy) stableCount++; else stableCount = 0;
       stabBar.style.width = Math.min(100, stableCount / NEED_STABLE * 100) + '%';
       guide.classList.toggle('stable', stableCount > 0);
       if (stableCount >= NEED_STABLE) { capture(); return; }
-      if (stableCount > 0) statusEl.innerHTML = '<b>そのまま止めてください…</b>';
+      if (autoOff) statusEl.textContent = '丸いボタンで撮影してください';
+      else if (stableCount > 0) statusEl.innerHTML = '<b>そのまま止めてください…</b>';
       else if (!still) statusEl.textContent = '名刺を枠に合わせてください';
       else statusEl.textContent = 'ピントを待っています…';
       if (!hintShown && Date.now() - watchStart > 15000) {
@@ -198,30 +220,79 @@
   }
 
   /* ---------- 撮影 (プレビューで見えている範囲=cover 切り出しをそのまま送る) ---------- */
-  function capture() {
-    if (!stream || shotData) return;
-    stopCamera();
+  // 注意: カメラは「取り込んでから止める」順でないと iOS Safari では真っ黒になる。
+  // トラックを止めた時点で video の現在フレームが破棄されるため、先に止めると
+  // drawImage が黒しか拾えない (デスクトップ Chrome では最終フレームが残るので再現しない)。
+  function frameStats(cv) {
+    var tw = 48, th = Math.max(1, Math.round(48 * cv.height / cv.width));
+    var tc = document.createElement('canvas'); tc.width = tw; tc.height = th;
+    var tx = tc.getContext('2d', { willReadFrequently: true });
+    tx.drawImage(cv, 0, 0, tw, th);
+    var d;
+    try { d = tx.getImageData(0, 0, tw, th).data; } catch (e) { return { mean: -1, std: -1 }; }
+    var n = tw * th, sum = 0, vals = new Float32Array(n);
+    for (var i = 0, j = 0; i < d.length; i += 4, j++) { var y = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000; vals[j] = y; sum += y; }
+    var mean = sum / n, sq = 0;
+    for (var k = 0; k < n; k++) { var dv = vals[k] - mean; sq += dv * dv; }
+    return { mean: mean, std: Math.sqrt(sq / n) };
+  }
+  // 真っ黒 (または真っ白) で中身のないフレームかどうか。統計が取れない場合はブロックしない。
+  function isBlankFrame(st) {
+    if (!st || st.mean < 0) return false;
+    return (st.mean < 10 && st.std < 6) || (st.mean > 248 && st.std < 6);
+  }
+  // 映像が流れているうちに実解像度で1枚取り込む (カメラは止めない)
+  function grabFrame() {
     var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
     var box = video.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
     var scaleCover = Math.max(box.width / vw, box.height / vh);
     var srcW = box.width / scaleCover, srcH = box.height / scaleCover;
     var srcX = (vw - srcW) / 2, srcY = (vh - srcH) / 2;
     var outScale = Math.min(1, 1600 / Math.max(srcW, srcH));
     var cv = document.createElement('canvas');
-    cv.width = Math.round(srcW * outScale); cv.height = Math.round(srcH * outScale);
+    cv.width = Math.max(2, Math.round(srcW * outScale)); cv.height = Math.max(2, Math.round(srcH * outScale));
     cv.getContext('2d').drawImage(video, srcX, srcY, srcW, srcH, 0, 0, cv.width, cv.height);
+    return { cv: cv, st: frameStats(cv) };
+  }
+  function capture() {
+    if (!stream || shotData || captureBusy) return;
+    captureBusy = true;
+    statusEl.textContent = '撮影しています…';
+    var attempts = 0;
+    (function tryGrab() {
+      attempts++;
+      var g = grabFrame();
+      if (g && !isBlankFrame(g.st)) { finishCapture(g.cv); return; }
+      if (attempts < 4) { setTimeout(tryGrab, 200); return; }
+      // 黒しか取り込めない: カメラは生かしたまま確認画面には進ませず、手動撮影に切り替える
+      captureBusy = false;
+      autoOff = true;
+      stableCount = 0;
+      stabBar.style.width = '0';
+      guide.classList.remove('stable');
+      statusEl.textContent = '丸いボタンで撮影してください';
+      showBanner('撮影した画像が真っ暗になってしまいました。明るい場所で名刺を枠いっぱいに入れて、丸いボタンでもう一度撮影してください。');
+    })();
+  }
+  function finishCapture(cv) {
     shotData = cv.toDataURL('image/jpeg', 0.85);
+    stopCamera();
+    captureBusy = false;
     shotImg.src = shotData;
     shotImg.classList.remove('hidden');
     video.classList.add('hidden');
     guide.classList.add('hidden');
-    statusEl.textContent = 'この写真でよければ「この写真で読み取る」を押してください';
+    statusEl.textContent = '撮影しました';
     stabBar.style.width = '0';
     $('cam-actions').classList.add('hidden');
     $('confirm-actions').classList.remove('hidden');
   }
   function retake() {
     shotData = null;
+    autoOff = false;
+    captureBusy = false;
     shotImg.classList.add('hidden');
     video.classList.remove('hidden');
     guide.classList.remove('hidden');
@@ -242,6 +313,10 @@
       cv.width = Math.round(img.naturalWidth * scale); cv.height = Math.round(img.naturalHeight * scale);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       URL.revokeObjectURL(url);
+      if (isBlankFrame(frameStats(cv))) {
+        showBanner('選んだ画像が真っ暗なため、読み取りに使えません。別の写真をお試しください。');
+        return;
+      }
       shotData = cv.toDataURL('image/jpeg', 0.85);
       stopCamera();
       $('view-start').classList.add('hidden');
@@ -250,7 +325,7 @@
       shotImg.classList.remove('hidden');
       video.classList.add('hidden');
       guide.classList.add('hidden');
-      statusEl.textContent = 'この写真でよければ「この写真で読み取る」を押してください';
+      statusEl.textContent = '撮影しました';
       $('cam-actions').classList.add('hidden');
       $('confirm-actions').classList.remove('hidden');
     };
